@@ -1,0 +1,59 @@
+name: Deploy identity and SQL read access
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write   # required for federated identity
+  contents: read
+
+env:
+  SQL_RG: sandbox
+  APP_RG: demo
+  SQL_DB: appdb
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy Bicep
+        id: bicep
+        run: |
+          OUT=$(az deployment group create \
+            --resource-group "$APP_RG" \
+            --template-file infra/main.bicep \
+            --parameters sqlServerName='${{ vars.SQL_SERVER_NAME }}' \
+                         sqlResourceGroup="$SQL_RG" sqlDatabaseName="$SQL_DB" \
+            --query properties.outputs -o json)
+          echo "name=$(jq -r .identityName.value <<<"$OUT")" >> "$GITHUB_OUTPUT"
+          echo "clientId=$(jq -r .identityClientId.value <<<"$OUT")" >> "$GITHUB_OUTPUT"
+
+      - name: Build data-access script
+        env:
+          NAME: ${{ steps.bicep.outputs.name }}
+          CLIENT_ID: ${{ steps.bicep.outputs.clientId }}
+        run: |
+          # Creating the user by SID avoids giving the SQL server Entra directory permissions.
+          SID=0x$(python3 -c 'import os,uuid; print(uuid.UUID(os.environ["CLIENT_ID"]).bytes_le.hex())')
+          cat > grant.sql <<SQL
+          IF EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$NAME' AND sid <> $SID)
+              DROP USER [$NAME];
+          IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$NAME')
+              CREATE USER [$NAME] WITH SID = $SID, TYPE = E;
+          ALTER ROLE db_datareader ADD MEMBER [$NAME];
+          SQL
+
+      # Adds a temporary firewall rule for the runner if needed, then removes it.
+      - uses: azure/sql-action@v2.3
+        with:
+          connection-string: Server=tcp:${{ vars.SQL_SERVER_NAME }}.database.windows.net,1433;Initial Catalog=${{ env.SQL_DB }};Authentication=Active Directory Default;Encrypt=True;
+          path: grant.sql
