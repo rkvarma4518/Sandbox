@@ -24,13 +24,13 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
 //   }
 // }
 
-// module sqlFirewall 'modules/sql-firewall.bicep' = {
-//   name: 'sql-firewall'
-//   scope: resourceGroup(sqlResourceGroup)
-//   params: {
-//     sqlServerName: sqlServerName
-//   }
-// }
+module sqlFirewall 'modules/sql-firewall.bicep' = {
+  name: 'sql-firewall'
+  scope: resourceGroup(sqlResourceGroup)
+  params: {
+    sqlServerName: sqlServerName
+  }
+}
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: acrName
