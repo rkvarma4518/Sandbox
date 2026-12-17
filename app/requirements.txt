@@ -1,0 +1,3 @@
+flask
+mssql-python
+gunicorn

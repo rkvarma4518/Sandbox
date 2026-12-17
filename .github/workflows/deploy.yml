@@ -1,4 +1,4 @@
-name: Deploy identity and SQL read access
+name: Deploy SQL API
 
 on:
   workflow_dispatch:
@@ -25,6 +25,15 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Build and push image
+        id: image
+        run: |
+          az acr login --name '${{ vars.ACR_NAME }}'
+          IMAGE='${{ vars.ACR_NAME }}'.azurecr.io/sql-api:${{ github.sha }}
+          docker build -t "$IMAGE" app
+          docker push "$IMAGE"
+          echo "name=$IMAGE" >> "$GITHUB_OUTPUT"
+
       - name: Deploy Bicep
         id: bicep
         run: |
@@ -33,9 +42,11 @@ jobs:
             --template-file infra/main.bicep \
             --parameters sqlServerName='${{ vars.SQL_SERVER_NAME }}' \
                          sqlResourceGroup="$SQL_RG" sqlDatabaseName="$SQL_DB" \
+                         acrName='${{ vars.ACR_NAME }}' image='${{ steps.image.outputs.name }}' \
             --query properties.outputs -o json)
           echo "name=$(jq -r .identityName.value <<<"$OUT")" >> "$GITHUB_OUTPUT"
           echo "clientId=$(jq -r .identityClientId.value <<<"$OUT")" >> "$GITHUB_OUTPUT"
+          echo "url=$(jq -r .appUrl.value <<<"$OUT")" >> "$GITHUB_OUTPUT"
 
       - name: Build data-access script
         env:
@@ -50,6 +61,8 @@ jobs:
           IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = '$NAME')
               CREATE USER [$NAME] WITH SID = $SID, TYPE = E;
           ALTER ROLE db_datareader ADD MEMBER [$NAME];
+          ALTER ROLE db_datawriter ADD MEMBER [$NAME];
+          ALTER ROLE db_ddladmin ADD MEMBER [$NAME];
           SQL
 
       # Adds a temporary firewall rule for the runner if needed, then removes it.
@@ -57,3 +70,12 @@ jobs:
         with:
           connection-string: Server=tcp:${{ vars.SQL_SERVER_NAME }}.database.windows.net,1433;Initial Catalog=${{ env.SQL_DB }};Authentication=Active Directory Default;Encrypt=True;
           path: grant.sql
+
+      - name: Create table and insert records
+        env:
+          URL: ${{ steps.bicep.outputs.url }}
+        run: |
+          # Retries while the app starts and the new permissions take effect.
+          curl --fail-with-body --retry 12 --retry-delay 15 --retry-all-errors --data '' "$URL/setup"
+          echo
+          curl --fail-with-body "$URL/items"
