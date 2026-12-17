@@ -14,30 +14,30 @@ resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' 
   location: location
 }
 
-module dbReader 'modules/sql-db-reader.bicep' = {
-  name: 'sql-db-reader'
-  scope: resourceGroup(sqlResourceGroup)
-  params: {
-    sqlServerName: sqlServerName
-    sqlDatabaseName: sqlDatabaseName
-    principalId: identity.properties.principalId
-  }
-}
+// module dbReader 'modules/sql-db-reader.bicep' = {
+//   name: 'sql-db-reader'
+//   scope: resourceGroup(sqlResourceGroup)
+//   params: {
+//     sqlServerName: sqlServerName
+//     sqlDatabaseName: sqlDatabaseName
+//     principalId: identity.properties.principalId
+//   }
+// }
 
-module sqlFirewall 'modules/sql-firewall.bicep' = {
-  name: 'sql-firewall'
-  scope: resourceGroup(sqlResourceGroup)
-  params: {
-    sqlServerName: sqlServerName
-  }
-}
+// module sqlFirewall 'modules/sql-firewall.bicep' = {
+//   name: 'sql-firewall'
+//   scope: resourceGroup(sqlResourceGroup)
+//   params: {
+//     sqlServerName: sqlServerName
+//   }
+// }
 
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
   name: acrName
 }
 
 resource environment_ 'Microsoft.App/managedEnvironments@2024-03-01' = {
-  name: 'cae-sql-api'
+  name: 'cae-sql-app'
   location: location
   properties: {}
 }
