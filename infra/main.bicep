@@ -2,7 +2,7 @@ targetScope = 'resourceGroup' // deployed to the app resource group, not the SQL
 
 param location string = resourceGroup().location
 param identityName string = 'id-sql-reader'
-param sqlResourceGroup string = 'azure-devops'
+// param sqlResourceGroup string = 'azure-devops'
 param sqlServerName string
 param sqlDatabaseName string = 'appdb'
 param containerAppName string = 'ca-sql-api'
