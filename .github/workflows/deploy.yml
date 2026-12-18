@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  RG: rg-sqldemo
+  RG: ${{ vars.RG }}
   LOCATION: centralindia
   BASE_NAME: sqldemo
   SQL_ADMIN_LOGIN: sqladminuser
