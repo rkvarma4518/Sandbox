@@ -1,66 +1,52 @@
-"""Small API on Azure SQL, signing in with a user-assigned managed identity (no passwords)."""
 import os
-from contextlib import contextmanager
+import struct
 
-import mssql_python
-from flask import Flask, jsonify
+import pyodbc
+from azure.identity import ManagedIdentityCredential
+from flask import Flask, redirect, render_template_string, request
 
 app = Flask(__name__)
 
-SAMPLE_ITEMS = [("Keyboard", 10), ("Mouse", 25), ("Monitor", 5)]
+SERVER = os.environ["SQL_SERVER"]
+DATABASE = os.environ["SQL_DATABASE"]
+CLIENT_ID = os.environ["AZURE_CLIENT_ID"]  # user-assigned managed identity
+
+credential = ManagedIdentityCredential(client_id=CLIENT_ID)
 
 
-@contextmanager
-def database():
-    """Open a connection, commit on success, and always close it."""
-    conn = mssql_python.connect(
-        f"Server=tcp:{os.environ['SQL_SERVER']},1433;"
-        f"Database={os.environ['SQL_DATABASE']};"
-        "Authentication=ActiveDirectoryMSI;"
-        f"UID={os.environ['AZURE_CLIENT_ID']};"  # selects the user-assigned identity
-        "Encrypt=yes;"
+def get_conn():
+    token = credential.get_token("https://database.windows.net/.default").token
+    raw = token.encode("utf-16-le")
+    token_struct = struct.pack(f"<I{len(raw)}s", len(raw), raw)
+    return pyodbc.connect(
+        f"Driver={{ODBC Driver 18 for SQL Server}};Server=tcp:{SERVER},1433;"
+        f"Database={DATABASE};Encrypt=yes;TrustServerCertificate=no;",
+        attrs_before={1256: token_struct},  # SQL_COPT_SS_ACCESS_TOKEN
     )
-    try:
-        yield conn.cursor()
-        conn.commit()
-    finally:
-        conn.close()  # uncommitted work is rolled back
+
+
+PAGE = """
+<h2>Notes (Azure SQL via Managed Identity)</h2>
+<form method="post" action="/add">
+  <input name="text" maxlength="400" required>
+  <button>Add</button>
+</form>
+<ul>{% for r in rows %}<li>{{ r.Id }} - {{ r.Text }} ({{ r.CreatedAt }})</li>{% endfor %}</ul>
+"""
 
 
 @app.get("/")
-def health():
-    return jsonify(status="ok")
+def index():
+    with get_conn() as c:
+        rows = c.cursor().execute(
+            "SELECT TOP 50 Id, Text, CreatedAt FROM dbo.Notes ORDER BY Id DESC"
+        ).fetchall()
+    return render_template_string(PAGE, rows=rows)
 
 
-@app.post("/setup")
-def setup():
-    """Create the table and insert the sample rows. Safe to call more than once."""
-    with database() as cursor:
-        cursor.execute("""
-            IF OBJECT_ID(N'dbo.items', N'U') IS NULL
-                CREATE TABLE dbo.items (
-                    id       INT IDENTITY(1,1) PRIMARY KEY,
-                    name     NVARCHAR(100) NOT NULL UNIQUE,
-                    quantity INT NOT NULL
-                )
-        """)
-        for name, quantity in SAMPLE_ITEMS:
-            cursor.execute(
-                """
-                INSERT INTO dbo.items (name, quantity)
-                SELECT ?, ?
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM dbo.items WITH (UPDLOCK, HOLDLOCK) WHERE name = ?
-                )
-                """,
-                (name, quantity, name),
-            )
-    return jsonify(status="ready")
-
-
-@app.get("/items")
-def items():
-    with database() as cursor:
-        cursor.execute("SELECT id, name, quantity FROM dbo.items ORDER BY id")
-        rows = cursor.fetchall()
-    return jsonify([{"id": r[0], "name": r[1], "quantity": r[2]} for r in rows])
+@app.post("/add")
+def add():
+    with get_conn() as c:
+        c.cursor().execute("INSERT INTO dbo.Notes (Text) VALUES (?)", request.form["text"])
+        c.commit()
+    return redirect("/")
