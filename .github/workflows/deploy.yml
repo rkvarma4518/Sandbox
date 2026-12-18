@@ -11,9 +11,9 @@ permissions:
 
 env:
   RG: ${{ vars.RG }}
-  LOCATION: centralindia
+  LOCATION: ${{ vars.LOCATION }}
   BASE_NAME: sqldemo
-  SQL_ADMIN_LOGIN: sqladminuser
+  SQL_ADMIN_LOGIN: ${{ vars.SQL_ADMIN_LOGIN }}
 
 jobs:
   deploy:
