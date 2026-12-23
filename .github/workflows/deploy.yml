@@ -1,5 +1,4 @@
 name: deploy
-
 on:
   push:
     branches: [main]
@@ -10,10 +9,9 @@ permissions:
   contents: read
 
 env:
-  RG: ${{ vars.RG }}
-  LOCATION: ${{ vars.LOCATION }}
-  BASE_NAME: sqldemo
-  SQL_ADMIN_LOGIN: ${{ vars.SQL_ADMIN_LOGIN }}
+  RG: demo
+  LOCATION: centralindia
+  SQL_USER: sqladminuser
 
 jobs:
   deploy:
@@ -28,69 +26,49 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Create resource group
-        run: az group create -n $RG -l $LOCATION -o none
-
       - name: Deploy infrastructure
+        env:
+          SQL_PASSWORD: ${{ vars.SQL_ADMIN_PASSWORD }}
         run: |
-          # keep the current image on re-runs, placeholder on first run
-          IMAGE=$(az containerapp show -n ca-$BASE_NAME -g $RG \
-            --query "properties.template.containers[0].image" -o tsv 2>/dev/null || true)
-          [ -z "$IMAGE" ] && IMAGE="mcr.microsoft.com/k8se/quickstart:latest"
-
-          az deployment group create -g $RG -f infra/main.bicep \
-            -p baseName=$BASE_NAME \
-               sqlAdminLogin=$SQL_ADMIN_LOGIN \
-               sqlAdminPassword='${{ vars.SQL_ADMIN_PASSWORD }}' \
-               containerImage="$IMAGE" \
-            --query properties.outputs -o json > outputs.json
-
-          for k in acrName acrLoginServer sqlServerName sqlServerFqdn databaseName uamiName uamiClientId appName appUrl; do
-            echo "$k=$(jq -r ".$k.value" outputs.json)" >> $GITHUB_ENV
+          az group create -n $RG -l $LOCATION
+          az deployment group create -g $RG -n infra -f infra/main.bicep \
+            -p sqlAdminLogin=$SQL_USER sqlAdminPassword="$SQL_PASSWORD"
+          out() { az deployment group show -g $RG -n infra --query properties.outputs.$1.value -o tsv; }
+          for o in acrName acrServer environmentId identityId; do
+            echo "$o=$(out $o)" >> $GITHUB_ENV
           done
+          echo "SQL_NAME=$(out sqlServerName)" >> $GITHUB_ENV
+          echo "SQL_SERVER=$(out sqlServerFqdn)" >> $GITHUB_ENV
+          echo "IDENTITY_NAME=$(out identityName)" >> $GITHUB_ENV
+          echo "IDENTITY_CLIENT_ID=$(out identityClientId)" >> $GITHUB_ENV
 
-      - name: Open SQL firewall for this runner
+      - name: Allow runner IP
         run: |
           IP=$(curl -s https://api.ipify.org)
-          az sql server firewall-rule create -g $RG -s $sqlServerName \
-            -n gh-runner --start-ip-address $IP --end-ip-address $IP -o none
+          az sql server firewall-rule create -g $RG -s $SQL_NAME -n runner \
+            --start-ip-address $IP --end-ip-address $IP
 
-      - name: Generate SQL init script
+      - name: Create managed identity user
+        env:
+          SQL_PASSWORD: ${{ vars.SQL_ADMIN_PASSWORD }}
         run: |
-          SID=$(python3 -c "import uuid;print('0x'+uuid.UUID('$uamiClientId').bytes_le.hex().upper())")
-          cat > init.sql <<EOF
-          IF OBJECT_ID(N'dbo.Notes') IS NULL
-            CREATE TABLE dbo.Notes (
-              Id INT IDENTITY(1,1) PRIMARY KEY,
-              Text NVARCHAR(400) NOT NULL,
-              CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-            );
-          IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = N'$uamiName')
-            CREATE USER [$uamiName] WITH SID = $SID, TYPE = E;
-          ALTER ROLE db_datareader ADD MEMBER [$uamiName];
-          ALTER ROLE db_datawriter ADD MEMBER [$uamiName];
-          EOF
+          pip install pyodbc
+          python scripts/create_user.py
 
-      - name: Create table + grant read/write only
-        uses: azure/sql-action@v2.3
-        with:
-          connection-string: "Server=tcp:${{ env.sqlServerFqdn }},1433;Initial Catalog=${{ env.databaseName }};User ID=${{ env.SQL_ADMIN_LOGIN }};Password=${{ vars.SQL_ADMIN_PASSWORD }};Encrypt=True;"
-          path: ./init.sql
+      - name: Remove runner IP
+        if: always() && '$SQL_NAME' != ''
+        run: az sql server firewall-rule delete -g $RG -s $SQL_NAME -n runner
 
       - name: Build and push image
         run: |
           az acr login -n $acrName
-          TAG=$acrLoginServer/app:${{ github.sha }}
-          docker build -t $TAG ./app
-          docker push $TAG
-          echo "TAG=$TAG" >> $GITHUB_ENV
+          docker build -t $acrServer/app:${{ github.sha }} app
+          docker push $acrServer/app:${{ github.sha }}
 
-      - name: Update container app
-        run: az containerapp update -n $appName -g $RG --image $TAG -o none
-
-      - name: Close SQL firewall for runner
-        if: always()
-        run: az sql server firewall-rule delete -g $RG -s $sqlServerName -n gh-runner || true
-
-      - name: Done
-        run: echo "App URL -> $appUrl"
+      - name: Deploy container app
+        run: |
+          az deployment group create -g $RG -n app -f infra/app.bicep -p \
+            environmentId=$environmentId identityId=$identityId \
+            identityClientId=$IDENTITY_CLIENT_ID acrServer=$acrServer \
+            image=$acrServer/app:${{ github.sha }} sqlServer=$SQL_SERVER
+          echo "Open $(az deployment group show -g $RG -n app --query properties.outputs.url.value -o tsv)"

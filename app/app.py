@@ -1,52 +1,45 @@
 import os
 import struct
-
 import pyodbc
 from azure.identity import ManagedIdentityCredential
-from flask import Flask, redirect, render_template_string, request
+from flask import Flask, jsonify
 
 app = Flask(__name__)
-
-SERVER = os.environ["SQL_SERVER"]
-DATABASE = os.environ["SQL_DATABASE"]
-CLIENT_ID = os.environ["AZURE_CLIENT_ID"]  # user-assigned managed identity
-
-credential = ManagedIdentityCredential(client_id=CLIENT_ID)
+credential = ManagedIdentityCredential(client_id=os.environ["AZURE_CLIENT_ID"])
 
 
-def get_conn():
+def connect():
     token = credential.get_token("https://database.windows.net/.default").token
     raw = token.encode("utf-16-le")
-    token_struct = struct.pack(f"<I{len(raw)}s", len(raw), raw)
     return pyodbc.connect(
-        f"Driver={{ODBC Driver 18 for SQL Server}};Server=tcp:{SERVER},1433;"
-        f"Database={DATABASE};Encrypt=yes;TrustServerCertificate=no;",
-        attrs_before={1256: token_struct},  # SQL_COPT_SS_ACCESS_TOKEN
+        "Driver={ODBC Driver 18 for SQL Server};"
+        f"Server=tcp:{os.environ['SQL_SERVER']},1433;"
+        f"Database={os.environ['SQL_DATABASE']};Encrypt=yes;",
+        # 1256 = SQL_COPT_SS_ACCESS_TOKEN
+        attrs_before={1256: struct.pack("<I", len(raw)) + raw},
+        timeout=60,
     )
-
-
-PAGE = """
-<h2>Notes (Azure SQL via Managed Identity)</h2>
-<form method="post" action="/add">
-  <input name="text" maxlength="400" required>
-  <button>Add</button>
-</form>
-<ul>{% for r in rows %}<li>{{ r.Id }} - {{ r.Text }} ({{ r.CreatedAt }})</li>{% endfor %}</ul>
-"""
 
 
 @app.get("/")
 def index():
-    with get_conn() as c:
-        rows = c.cursor().execute(
-            "SELECT TOP 50 Id, Text, CreatedAt FROM dbo.Notes ORDER BY Id DESC"
-        ).fetchall()
-    return render_template_string(PAGE, rows=rows)
-
-
-@app.post("/add")
-def add():
-    with get_conn() as c:
-        c.cursor().execute("INSERT INTO dbo.Notes (Text) VALUES (?)", request.form["text"])
-        c.commit()
-    return redirect("/")
+    conn = connect()
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            IF OBJECT_ID('dbo.visits') IS NULL
+            CREATE TABLE dbo.visits (
+                id INT IDENTITY PRIMARY KEY,
+                message NVARCHAR(100) NOT NULL,
+                created_at DATETIME2 DEFAULT SYSUTCDATETIME())
+        """)
+        cur.execute("INSERT INTO dbo.visits (message) VALUES (?)",
+                    "Hello from managed identity")
+        conn.commit()
+        cur.execute("SELECT TOP 10 id, message, created_at FROM dbo.visits ORDER BY id DESC")
+        return jsonify([
+            {"id": r.id, "message": r.message, "created_at": r.created_at.isoformat()}
+            for r in cur.fetchall()
+        ])
+    finally:
+        conn.close()
