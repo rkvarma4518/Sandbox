@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  RG: demo
+  RG: sandbox
   LOCATION: centralindia
   SQL_USER: sqladminuser
 
