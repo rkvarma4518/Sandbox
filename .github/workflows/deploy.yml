@@ -58,7 +58,7 @@ jobs:
           python3 scripts/create_user.py
 
       - name: Remove runner IP
-        if: always() && env.SQL_NAME != ''
+        if: always() && '$SQL_NAME' != ''
         run: az sql server firewall-rule delete -g $RG -s $SQL_NAME -n runner
 
       - name: Build and push image
