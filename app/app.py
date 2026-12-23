@@ -26,13 +26,6 @@ def index():
     conn = connect()
     try:
         cur = conn.cursor()
-        cur.execute("""
-            IF OBJECT_ID('dbo.visits') IS NULL
-            CREATE TABLE dbo.visits (
-                id INT IDENTITY PRIMARY KEY,
-                message NVARCHAR(100) NOT NULL,
-                created_at DATETIME2 DEFAULT SYSUTCDATETIME())
-        """)
         cur.execute("INSERT INTO dbo.visits (message) VALUES (?)",
                     "Hello from managed identity")
         conn.commit()

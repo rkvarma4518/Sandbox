@@ -1,21 +1,31 @@
 param location string = resourceGroup().location
-param sqlAdminLogin string = 'sqladminuser'
-@secure()
-param sqlAdminPassword string
+param deployerObjectId string
+param acrName string
 
 var suffix = uniqueString(resourceGroup().id)
 
-resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
-  name: 'id-app-${suffix}'
-  location: location
+// created by setup/bootstrap.sh
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  name: 'id-app'
+}
+
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
+  name: acrName
 }
 
 resource sqlServer 'Microsoft.Sql/servers@2021-11-01' = {
   name: 'sql-${suffix}'
   location: location
   properties: {
-    administratorLogin: sqlAdminLogin
-    administratorLoginPassword: sqlAdminPassword
+    // no SQL password login; the pipeline is the only admin
+    administrators: {
+      administratorType: 'ActiveDirectory'
+      principalType: 'Application'
+      login: 'gh-deploy'
+      sid: deployerObjectId
+      tenantId: subscription().tenantId
+      azureADOnlyAuthentication: true
+    }
     minimalTlsVersion: '1.2'
   }
 }
@@ -31,23 +41,6 @@ resource allowAzure 'Microsoft.Sql/servers/firewallRules@2021-11-01' = {
   parent: sqlServer
   name: 'AllowAzureServices'
   properties: { startIpAddress: '0.0.0.0', endIpAddress: '0.0.0.0' }
-}
-
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
-  name: 'acr${suffix}'
-  location: location
-  sku: { name: 'Basic' }
-}
-
-// lets the identity pull images (AcrPull)
-resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(acr.id, identity.id, 'acrpull')
-  scope: acr
-  properties: {
-    principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
-  }
 }
 
 resource env 'Microsoft.App/managedEnvironments@2024-03-01' = {

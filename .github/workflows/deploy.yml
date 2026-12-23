@@ -11,7 +11,6 @@ permissions:
 env:
   RG: sandbox
   LOCATION: centralindia
-  SQL_USER: sqladminuser
 
 jobs:
   deploy:
@@ -27,12 +26,10 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
       - name: Deploy infrastructure
-        env:
-          SQL_PASSWORD: ${{ vars.SQL_ADMIN_PASSWORD }}
         run: |
-          az group create -n $RG -l $LOCATION
+          ACR=$(az acr list -g $RG --query "[0].name" -o tsv)
           az deployment group create -g $RG -n infra -f infra/main.bicep \
-            -p sqlAdminLogin=$SQL_USER sqlAdminPassword="$SQL_PASSWORD"
+            -p acrName=$ACR deployerObjectId=${{ vars.AZURE_OBJECT_ID }}
           out() { az deployment group show -g $RG -n infra --query properties.outputs.$1.value -o tsv; }
           for o in acrName acrServer environmentId identityId; do
             echo "$o=$(out $o)" >> $GITHUB_ENV
@@ -55,10 +52,9 @@ jobs:
           sudo apt-get update
           sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
 
-      - name: Create managed identity user
-        env:
-          SQL_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD }}
+      - name: Set up table and app user
         run: |
+          export SQL_TOKEN=$(az account get-access-token --resource https://database.windows.net/ --query accessToken -o tsv)
           pip install pyodbc
           python3 scripts/create_user.py
 
