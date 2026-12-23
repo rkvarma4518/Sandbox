@@ -1,6 +1,7 @@
 """Run by the pipeline: creates the table and a least-privilege user for the app."""
 import os
 import struct
+import time
 import uuid
 import pyodbc
 
@@ -8,12 +9,21 @@ name = os.environ["IDENTITY_NAME"]
 sid = "0x" + uuid.UUID(os.environ["IDENTITY_CLIENT_ID"]).bytes_le.hex()
 raw = os.environ["SQL_TOKEN"].encode("utf-16-le")
 
-conn = pyodbc.connect(
-    "Driver={ODBC Driver 18 for SQL Server};"
-    f"Server=tcp:{os.environ['SQL_SERVER']},1433;Database=appdb;Encrypt=yes;",
-    attrs_before={1256: struct.pack("<I", len(raw)) + raw},
-    autocommit=True, timeout=60,
-)
+for attempt in range(10):
+    try:
+        conn = pyodbc.connect(
+            "Driver={ODBC Driver 18 for SQL Server};"
+            f"Server=tcp:{os.environ['SQL_SERVER']},1433;Database=appdb;Encrypt=yes;",
+            attrs_before={1256: struct.pack("<I", len(raw)) + raw},
+            autocommit=True, timeout=60,
+        )
+        break
+    except pyodbc.Error as error:
+        # new firewall rules and admins can take a while to apply
+        if attempt == 9:
+            raise
+        print(f"Retrying: {error}")
+        time.sleep(30)
 cur = conn.cursor()
 cur.execute("""
 IF OBJECT_ID('dbo.visits') IS NULL

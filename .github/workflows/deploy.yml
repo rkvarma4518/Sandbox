@@ -27,9 +27,8 @@ jobs:
 
       - name: Deploy infrastructure
         run: |
-          ACR=$(az acr list -g $RG --query "[0].name" -o tsv)
-          az deployment group create -g $RG -n infra -f infra/main.bicep \
-            -p acrName=$ACR deployerObjectId=${{ vars.AZURE_OBJECT_ID }}
+          OID=$(az account get-access-token --query accessToken -o tsv | python3 -c "import sys,json,base64; p=sys.stdin.read().split('.')[1]; print(json.loads(base64.urlsafe_b64decode(p+'=='))['oid'])")
+          az deployment group create -g $RG -n infra -f infra/main.bicep -p deployerObjectId=$OID
           out() { az deployment group show -g $RG -n infra --query properties.outputs.$1.value -o tsv; }
           for o in acrName acrServer environmentId identityId; do
             echo "$o=$(out $o)" >> $GITHUB_ENV
@@ -59,7 +58,7 @@ jobs:
           python3 scripts/create_user.py
 
       - name: Remove runner IP
-        if: always() && '$SQL_NAME' != ''
+        if: always() && env.SQL_NAME != ''
         run: az sql server firewall-rule delete -g $RG -s $SQL_NAME -n runner
 
       - name: Build and push image

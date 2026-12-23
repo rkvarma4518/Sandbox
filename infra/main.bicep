@@ -1,32 +1,43 @@
 param location string = resourceGroup().location
 param deployerObjectId string
-param acrName string
 
 var suffix = uniqueString(resourceGroup().id)
 
-// created by setup/bootstrap.sh
-resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-app'
+  location: location
 }
 
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
-  name: acrName
+resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
+  name: 'acr${suffix}'
+  location: location
+  sku: { name: 'Basic' }
+  properties: { adminUserEnabled: false }
+}
+
+resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(acr.id, identity.id, 'acrpull')
+  scope: acr
+  properties: {
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+  }
 }
 
 resource sqlServer 'Microsoft.Sql/servers@2021-11-01' = {
-  name: 'sql-${suffix}'
+  name: 'sqlmi-${suffix}'
   location: location
   properties: {
-    // no SQL password login; the pipeline is the only admin
+    minimalTlsVersion: '1.2'
     administrators: {
       administratorType: 'ActiveDirectory'
       principalType: 'Application'
-      login: 'gh-deploy'
+      login: 'github-pipeline'
       sid: deployerObjectId
       tenantId: subscription().tenantId
       azureADOnlyAuthentication: true
     }
-    minimalTlsVersion: '1.2'
   }
 }
 
@@ -53,7 +64,7 @@ output acrName string = acr.name
 output acrServer string = acr.properties.loginServer
 output environmentId string = env.id
 output identityId string = identity.id
-output sqlServerName string = sqlServer.name
-output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName
 output identityName string = identity.name
 output identityClientId string = identity.properties.clientId
+output sqlServerName string = sqlServer.name
+output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName

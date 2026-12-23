@@ -1,19 +1,8 @@
 # Container App + Azure SQL with managed identity
 
-## Setup (once per resource group, as subscription Owner)
-    az login
-    ./setup/bootstrap.sh ORG/REPO
+Push to main (or run the `deploy` workflow). No scripts or portal steps.
 
-Add the four printed values as GitHub variables (Settings > Secrets and variables > Actions).
-Then run the `deploy` workflow. No passwords, portal steps or SQL scripts.
-
-## Permissions
-| Who | Rights |
-|---|---|
-| App identity (`id-app`) | AcrPull on the registry; SELECT and INSERT on dbo.visits |
-| Pipeline (`gh-deploy`) | Contributor on the resource group; Entra admin of this SQL server |
-
-The pipeline needs SQL admin to create the table and the app user.
-
-## Recreate
-Delete the resource group, run bootstrap.sh again, then run the workflow.
+Needs what you already have:
+- A federated identity for the GitHub `dev` environment, with Contributor and
+  User Access Administrator on the `sandbox` resource group
+- GitHub variables: AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
