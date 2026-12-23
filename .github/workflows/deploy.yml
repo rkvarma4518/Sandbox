@@ -42,29 +42,29 @@ jobs:
           echo "IDENTITY_NAME=$(out identityName)" >> $GITHUB_ENV
           echo "IDENTITY_CLIENT_ID=$(out identityClientId)" >> $GITHUB_ENV
 
-      # - name: Allow runner IP
-      #   run: |
-      #     IP=$(curl -s https://api.ipify.org)
-      #     az sql server firewall-rule create -g $RG -s $SQL_NAME -n runner \
-      #       --start-ip-address $IP --end-ip-address $IP
+      - name: Allow runner IP
+        run: |
+          IP=$(curl -s https://api.ipify.org)
+          az sql server firewall-rule create -g $RG -s $SQL_NAME -n runner \
+            --start-ip-address $IP --end-ip-address $IP
 
-      # - name: Install ODBC Driver 18
-      #   run: |
-      #     curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor --yes -o /usr/share/keyrings/microsoft-prod.gpg
-      #     curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
-      #     sudo apt-get update
-      #     sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
+      - name: Install ODBC Driver 18
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc | sudo gpg --dearmor --yes -o /usr/share/keyrings/microsoft-prod.gpg
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/prod.list | sudo tee /etc/apt/sources.list.d/mssql-release.list
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
 
-      # - name: Create managed identity user
-      #   env:
-      #     SQL_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD }}
-      #   run: |
-      #     pip install pyodbc
-      #     python3 scripts/create_user.py
+      - name: Create managed identity user
+        env:
+          SQL_PASSWORD: ${{ secrets.SQL_ADMIN_PASSWORD }}
+        run: |
+          pip install pyodbc
+          python3 scripts/create_user.py
 
-      # - name: Remove runner IP
-      #   if: always() && '$SQL_NAME' != ''
-      #   run: az sql server firewall-rule delete -g $RG -s $SQL_NAME -n runner
+      - name: Remove runner IP
+        if: always() && '$SQL_NAME' != ''
+        run: az sql server firewall-rule delete -g $RG -s $SQL_NAME -n runner
 
       - name: Build and push image
         run: |
