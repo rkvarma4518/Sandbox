@@ -1,5 +1,12 @@
 param location string = resourceGroup().location
-param deployerObjectId string
+// @description('Object ID of the Entra group that administers SQL')
+// param sqlAdminObjectId string
+// @description('Name of that Entra group')
+// param sqlAdminName string
+
+param sqlLogin string
+@secure()
+param sqlPassword string
 
 var suffix = uniqueString(resourceGroup().id)
 
@@ -25,19 +32,29 @@ resource acrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   }
 }
 
+// resource sqlServer 'Microsoft.Sql/servers@2021-11-01' = {
+//   name: 'sqlmi-${suffix}'
+//   location: location
+//   properties: {
+//     minimalTlsVersion: '1.2'
+//     administrators: {
+//       administratorType: 'ActiveDirectory'
+//       principalType: 'Group'
+//       login: sqlAdminName
+//       sid: sqlAdminObjectId
+//       tenantId: subscription().tenantId
+//       azureADOnlyAuthentication: true
+//     }
+//   }
+// }
+
 resource sqlServer 'Microsoft.Sql/servers@2021-11-01' = {
   name: 'sqlmi-${suffix}'
   location: location
   properties: {
     minimalTlsVersion: '1.2'
-    administrators: {
-      administratorType: 'ActiveDirectory'
-      principalType: 'Application'
-      login: 'github-pipeline'
-      sid: deployerObjectId
-      tenantId: subscription().tenantId
-      azureADOnlyAuthentication: true
-    }
+    administratorLogin: sqlLogin
+    administratorLoginPassword: sqlPassword
   }
 }
 
@@ -64,7 +81,5 @@ output acrName string = acr.name
 output acrServer string = acr.properties.loginServer
 output environmentId string = env.id
 output identityId string = identity.id
-output identityName string = identity.name
 output identityClientId string = identity.properties.clientId
-output sqlServerName string = sqlServer.name
 output sqlServerFqdn string = sqlServer.properties.fullyQualifiedDomainName
